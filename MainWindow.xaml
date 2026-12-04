@@ -64,7 +64,7 @@
                                FontWeight="SemiBold"
                                VerticalAlignment="Center"/>
 
-                    <TextBlock Text="Beta v0.7.5"
+                    <TextBlock Text="Betadev v0.8"
                                FontSize="12"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Center"/>

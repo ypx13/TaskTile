@@ -121,13 +121,13 @@ namespace TaskTile.Controls
                 int frames = 32;
                 for (int f = 0; f <= frames; f++)
                 {
-                    double t = (double)f / frames
+                    double t = (double)f / frames;
                     double ease = t < 0.5 ? 2.0 * t * t : 1.0 - Math.Pow(-2.0 * t + 2.0, 2.0) / 2.0;
 
                     int curX = (int)Math.Round(startX + (targetX - startX) * ease) - 24;
                     int curY = (int)Math.Round(startY + (targetY - startY) * ease - Math.Sin(t * Math.PI) * 120) - 24;
 
-                    double angle = t * 540.0;ions
+                    double angle = t * 540.0;
                     double scale = t < 0.5 ? 1.0 + t * 0.4 : 1.2 - (t - 0.5) * 0.4;
 
                     using var bmp = CreateZipBitmap(angle, scale);

@@ -1601,4 +1601,60 @@ public sealed partial class SettingsPage : Page
             DbgBadgeStatusText.Visibility = Visibility.Visible;
         }
     }
+
+    // ─── DTM Radial Menu Tester ────────────────────────────────────────────────
+    private void DbgRadialCountSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (DbgRadialCountText != null)
+            DbgRadialCountText.Text = ((int)Math.Round(e.NewValue)).ToString();
+    }
+
+    private void DbgSpawnRadial_Click(object sender, RoutedEventArgs e)
+    {
+        int count = DbgRadialCountSlider != null ? (int)Math.Round(DbgRadialCountSlider.Value) : 6;
+        count = Math.Clamp(count, 1, 16);
+
+        string sys32 = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+
+        (string Name, string ExePath)[] samplePool = new[]
+        {
+            ("Notepad",          System.IO.Path.Combine(sys32, "notepad.exe")),
+            ("Calculator",       System.IO.Path.Combine(sys32, "calc.exe")),
+            ("Paint",            System.IO.Path.Combine(sys32, "mspaint.exe")),
+            ("File Explorer",    System.IO.Path.Combine(winDir, "explorer.exe")),
+            ("Command Prompt",   System.IO.Path.Combine(sys32, "cmd.exe")),
+            ("PowerShell",       System.IO.Path.Combine(sys32, @"WindowsPowerShell\v1.0\powershell.exe")),
+            ("Task Manager",     System.IO.Path.Combine(sys32, "Taskmgr.exe")),
+            ("Snipping Tool",    System.IO.Path.Combine(sys32, "SnippingTool.exe")),
+            ("Control Panel",    System.IO.Path.Combine(sys32, "control.exe")),
+            ("Registry Editor",  System.IO.Path.Combine(winDir, "regedit.exe")),
+            ("Character Map",    System.IO.Path.Combine(sys32, "charmap.exe")),
+            ("Magnifier",        System.IO.Path.Combine(sys32, "Magnify.exe")),
+            ("On-Screen Keyboard", System.IO.Path.Combine(sys32, "osk.exe")),
+            ("Resource Monitor", System.IO.Path.Combine(sys32, "perfmon.exe")),
+            ("Device Manager",   System.IO.Path.Combine(sys32, "devmgmt.msc")),
+            ("System Info",      System.IO.Path.Combine(sys32, "msinfo32.exe")),
+        };
+
+        var apps = new List<TaskTile.Models.AppEntry>(count);
+        for (int i = 0; i < count; i++)
+        {
+            var sample = samplePool[i % samplePool.Length];
+            apps.Add(new TaskTile.Models.AppEntry
+            {
+                Name = sample.Name,
+                ExePath = sample.ExePath
+            });
+        }
+
+        var testGroup = new TaskTile.Models.AppGroup
+        {
+            Name = "DTM Radial Test",
+            GroupType = TaskTile.Models.GroupType.Radial,
+            Apps = apps
+        };
+
+        TaskTile.Services.RadialMenuManager.Show(testGroup, isEditMode: false);
+    }
 }

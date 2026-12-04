@@ -3,16 +3,19 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics;
+using WinUIEx;
 using TaskTile.Helpers;
 using TaskTile.Models;
 using TaskTile.Services;
@@ -22,16 +25,26 @@ namespace TaskTile.Popups;
 /// <summary>
 /// A native WinUI 3 circular Pie / Radial menu that floats directly around the user's cursor.
 /// Features:
-/// - Floating icon-only layout (no background plate, no center dismiss button).
-/// - Dynamic tight orbit spacing around cursor.
-/// - Delayed train bloom entrance animation (staggered clockwise blossom with spring easing).
-/// - Right-click context menu on app tiles (Open, Run as Admin, Open location, Edit group, Remove).
-/// - Double-press trigger: launches all apps in a delayed train sequence with icon pulsing.
-/// - Triple-press trigger: launches Edit Mode (dark remove X badges, + Add button, center Done pill).
-/// - Auto-dismiss when an app is clicked or when cursor moves outside the icon hitbox.
+/// - True transparent borderless window via WinUIEx TransparentTintBackdrop + TiledWindow style removal.
+/// - Dynamic rounded annular-sector ("pie slice") geometry that scales with app count (1–16+).
+/// - Toggleable UI flags: UseZebraStyle, ShowCenterCircle, ShowAppIconBorder.
+/// - Crisp GPU Composition entrance, hover, and pulse animations (no XAML ScaleTransform raster blur).
+/// - Right-click context menu on slices (Open, Run as Admin, Open location, Edit group, Remove).
+/// - Double-press trigger: launches all apps in a delayed train sequence with slice pulsing.
+/// - Triple-press trigger: launches Edit Mode (remove X badges, + Add slice, center Done pill).
+/// - Auto-dismiss when an app is clicked or when cursor moves outside the outer hitbox.
 /// </summary>
 public sealed class RadialMenuWindow : Window
 {
+    /// <summary>Toggle alternating zebra slice colors.</summary>
+    public static bool UseZebraStyle { get; set; } = true;
+
+    /// <summary>Toggle the circular hub disc in the middle of the radial menu.</summary>
+    public static bool ShowCenterCircle { get; set; } = true;
+
+    /// <summary>Toggle the subtle glass well/border around each app icon.</summary>
+    public static bool ShowAppIconBorder { get; set; } = true;
+
     private readonly AppGroup _group;
     private readonly Canvas _canvasRoot;
     private DispatcherQueueTimer? _hitboxTimer;
@@ -42,10 +55,13 @@ public sealed class RadialMenuWindow : Window
 
     private int _screenCenterX;
     private int _screenCenterY;
+    private double _innerRadius;
+    private double _outerRadius;
     private double _hitboxRadius;
     private int _winSize;
 
-    private readonly List<Button> _itemButtons = new();
+    private readonly List<Microsoft.UI.Xaml.Shapes.Path> _slicePaths = new();
+    private readonly List<Grid> _sliceContainers = new();
 
     public Guid GroupId => _group.Id;
     public bool IsEditMode => _isEditMode;
@@ -60,15 +76,6 @@ public sealed class RadialMenuWindow : Window
         public RECT rcMonitor;
         public RECT rcWork;
         public int dwFlags;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MARGINS
-    {
-        public int cxLeftWidth;
-        public int cxRightWidth;
-        public int cyTopHeight;
-        public int cyBottomHeight;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
@@ -106,26 +113,28 @@ public sealed class RadialMenuWindow : Window
     private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
     [DllImport("dwmapi.dll")]
-    private static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref MARGINS pMarInset);
-
-    [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     [DllImport("comdlg32.dll", SetLastError = true, CharSet = CharSet.Auto)]
     private static extern bool GetOpenFileName([In, Out] OPENFILENAME ofn);
+
+    private sealed record FluentRadialPalette(
+        bool IsDark,
+        Brush EvenSliceFill,
+        Brush OddSliceFill,
+        Brush HoverSliceFill,
+        Brush CenterHubFill,
+        Brush ElevationStroke,
+        Brush HoverStroke,
+        Brush CenterStroke,
+        Brush IconWellFill,
+        Brush IconWellBorder);
 
     public RadialMenuWindow(AppGroup group, bool isEditMode = false)
     {
         _group = group;
         _isEditMode = isEditMode;
         _openedAt = DateTime.UtcNow;
-
-        // Window style: borderless, title-bar free, always on top
-        ExtendsContentIntoTitleBar = true;
-        if (AppWindow.TitleBar != null)
-        {
-            AppWindow.TitleBar.ExtendsContentIntoTitleBar = true;
-        }
 
         if (AppWindow.Presenter is OverlappedPresenter op)
         {
@@ -135,31 +144,30 @@ public sealed class RadialMenuWindow : Window
             op.IsAlwaysOnTop = true;
             op.SetBorderAndTitleBar(false, false);
         }
-        AppWindow.IsShownInSwitchers = false;
+        try { AppWindow.IsShownInSwitchers = false; } catch { }
 
-        // No backdrop -> transparent window frame
-        SystemBackdrop = null;
+        // True transparent WinUI 3 backdrop
+        SystemBackdrop = new TransparentTintBackdrop();
 
+        // Strip Win32 frame/caption styles + disable DWM border & corner rounding
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
-        DwmExtendFrameIntoClientArea(hwnd, ref margins);
-
-        int dwmBackdrop = 1; // DWMSBT_NONE
-        DwmSetWindowAttribute(hwnd, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, ref dwmBackdrop, sizeof(int));
+        HwndExtensions.ToggleWindowStyle(hwnd, false, WindowStyle.TiledWindow);
 
         int colorNone = unchecked((int)0xFFFFFFFE); // DWMWA_COLOR_NONE
         DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, ref colorNone, sizeof(int));
 
-        // Calculate dynamic dimensions
-        CalculateDimensions(out double orbitRadius, out double itemSize);
+        int noRound = 1; // DWMWCP_DONOTROUND
+        DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref noRound, sizeof(int));
+
+        // Calculate dynamic dimensions based on app count
+        CalculateDimensions(out double orbitRadius, out double iconSize);
 
         // Root container: transparent canvas
         _canvasRoot = new Canvas
         {
             Width = _winSize,
             Height = _winSize,
-            // 1/255 alpha guarantees hit testing across DirectComposition while being completely invisible
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(1, 0, 0, 0))
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent)
         };
 
         _canvasRoot.PointerMoved += CanvasRoot_PointerMoved;
@@ -169,44 +177,157 @@ public sealed class RadialMenuWindow : Window
 
         this.Content = _canvasRoot;
 
-        // Build floating icons layout with delayed train blossom animation
-        BuildFloatingIconsUi(_winSize, orbitRadius, itemSize);
+        // Build pie slices with Fluent 2 styling & GPU Composition bloom animation
+        BuildSlicesUi(_winSize, orbitRadius, iconSize);
 
-        // Position window centered exactly on cursor
+        // Position window centered on cursor
         PositionAtCursor(_winSize);
 
         // Auto-dismiss on window deactivation
         this.Activated += RadialMenuWindow_Activated;
 
-        // DispatcherQueueTimer polls cursor position every 25ms to detect when cursor leaves hitbox
+        // Poll cursor every 25ms to detect when cursor leaves outer hitbox
         _hitboxTimer = this.DispatcherQueue.CreateTimer();
         _hitboxTimer.Interval = TimeSpan.FromMilliseconds(25);
         _hitboxTimer.Tick += HitboxTimer_Tick;
         _hitboxTimer.Start();
     }
 
-    private void CalculateDimensions(out double orbitRadius, out double itemSize)
+    private static FluentRadialPalette CreateFluent2Palette()
     {
-        itemSize = 48.0;
-        int n = _group.Apps.Count + (_isEditMode ? 1 : 0);
-        double minRadius = 52.0;
+        var uiSettings = new Windows.UI.ViewManagement.UISettings();
+        var bg = uiSettings.GetColorValue(Windows.UI.ViewManagement.UIColorType.Background);
+        bool isDark = bg.R < 128;
+        var accent = uiSettings.GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent);
 
-        // Tight spacing: circumference needed is n * (itemSize + 10px spacing)
-        double arcRadius = (n * (itemSize + 10.0)) / (2.0 * Math.PI);
-        orbitRadius = Math.Max(minRadius, arcRadius);
+        byte Blend(byte b, byte a, double t) => (byte)Math.Clamp((b * (1.0 - t)) + (a * t), 0, 255);
+        Windows.UI.Color Tinted(byte neutral, double tintStrength) =>
+            Windows.UI.Color.FromArgb(
+                255,
+                Blend(neutral, accent.R, tintStrength),
+                Blend(neutral, accent.G, tintStrength),
+                Blend(neutral, accent.B, tintStrength));
 
-        // Hitbox: outer edge of icons (orbitRadius + itemSize/2) plus 20px buffer
-        _hitboxRadius = orbitRadius + (itemSize / 2.0) + 20.0;
+        // Fluent 2 neutral surface ramp with subtle Mica-style accent tinting + zebra alternation
+        var evenColor = isDark ? Tinted(44, 0.05) : Tinted(254, 0.03);   // #2C2C2C / #FEFEFE
+        var oddColor = isDark ? Tinted(36, 0.04) : Tinted(243, 0.03);    // #242424 / #F3F3F3
+        var hoverColor = isDark ? Tinted(55, 0.10) : Tinted(255, 0.08);  // #373737 / #FFFFFF
+        var centerColor = isDark ? Tinted(30, 0.04) : Tinted(235, 0.03); // #1E1E1E / #EBEBEB
 
-        // Window size to contain the cluster comfortably
-        _winSize = (int)Math.Ceiling((_hitboxRadius + 36.0) * 2.0);
-        _winSize = Math.Max(280, _winSize);
+        // Fluent 2 directional elevation border (ControlElevationBorderBrush style: brighter top edge)
+        var elevationStroke = new LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(0, 0),
+            EndPoint = new Windows.Foundation.Point(0, 1)
+        };
+        if (isDark)
+        {
+            elevationStroke.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(38, 255, 255, 255), Offset = 0.0 });
+            elevationStroke.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(18, 255, 255, 255), Offset = 0.35 });
+            elevationStroke.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(14, 0, 0, 0), Offset = 1.0 });
+        }
+        else
+        {
+            elevationStroke.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(20, 0, 0, 0), Offset = 0.0 });
+            elevationStroke.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(28, 0, 0, 0), Offset = 1.0 });
+        }
+
+        // Hover stroke: crisp Fluent 2 highlight with subtle accent glow
+        var hoverStroke = new LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(0, 0),
+            EndPoint = new Windows.Foundation.Point(0, 1)
+        };
+        hoverStroke.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(95, accent.R, accent.G, accent.B), Offset = 0.0 });
+        hoverStroke.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(isDark ? (byte)45 : (byte)55, 255, 255, 255), Offset = 1.0 });
+
+        var centerStroke = new SolidColorBrush(
+            isDark
+                ? Windows.UI.Color.FromArgb(22, 255, 255, 255)
+                : Windows.UI.Color.FromArgb(22, 0, 0, 0));
+
+        // Subtle glass icon well behind each icon (matches Fluent 2 Start/launcher tile feel)
+        var iconWellFill = new SolidColorBrush(
+            isDark
+                ? Windows.UI.Color.FromArgb(18, 255, 255, 255)
+                : Windows.UI.Color.FromArgb(12, 0, 0, 0));
+
+        var iconWellBorder = new LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(0, 0),
+            EndPoint = new Windows.Foundation.Point(0, 1)
+        };
+        iconWellBorder.GradientStops.Add(new GradientStop
+        {
+            Color = isDark ? Windows.UI.Color.FromArgb(34, 255, 255, 255) : Windows.UI.Color.FromArgb(22, 0, 0, 0),
+            Offset = 0.0
+        });
+        iconWellBorder.GradientStops.Add(new GradientStop
+        {
+            Color = isDark ? Windows.UI.Color.FromArgb(10, 255, 255, 255) : Windows.UI.Color.FromArgb(10, 0, 0, 0),
+            Offset = 1.0
+        });
+
+        return new FluentRadialPalette(
+            isDark,
+            new SolidColorBrush(evenColor),
+            new SolidColorBrush(oddColor),
+            new SolidColorBrush(hoverColor),
+            new SolidColorBrush(centerColor),
+            elevationStroke,
+            hoverStroke,
+            centerStroke,
+            iconWellFill,
+            iconWellBorder);
+    }
+
+    private static void AttachShapeDropShadow(Grid shadowHost, Microsoft.UI.Xaml.Shapes.Shape shape, double width, double height, bool isDark)
+    {
+        shadowHost.Loaded += (_, _) =>
+        {
+            try
+            {
+                var compositor = ElementCompositionPreview.GetElementVisual(shadowHost).Compositor;
+                var dropShadow = compositor.CreateDropShadow();
+                dropShadow.Color = Microsoft.UI.Colors.Black;
+                dropShadow.BlurRadius = 15f;
+                dropShadow.Offset = new Vector3(0f, 3f, 0f);
+                dropShadow.Opacity = isDark ? 0.28f : 0.14f;
+                dropShadow.Mask = shape.GetAlphaMask();
+
+                var spriteVisual = compositor.CreateSpriteVisual();
+                spriteVisual.Size = new Vector2((float)width, (float)height);
+                spriteVisual.Shadow = dropShadow;
+                ElementCompositionPreview.SetElementChildVisual(shadowHost, spriteVisual);
+            }
+            catch { }
+        };
+    }
+
+    private void CalculateDimensions(out double orbitRadius, out double iconSize)
+    {
+        iconSize = 26.0;
+        int n = Math.Max(1, _group.Apps.Count + (_isEditMode ? 1 : 0));
+
+        double sliceThickness = 64.0;
+        double minInnerRadius = 46.0;
+
+        // Grow ring dynamically when there are many apps so slices never feel cramped
+        double requiredMidR = (n * 54.0) / (2.0 * Math.PI);
+        _innerRadius = Math.Max(minInnerRadius, requiredMidR - (sliceThickness / 2.0));
+        _outerRadius = _innerRadius + sliceThickness;
+
+        orbitRadius = (_innerRadius + _outerRadius) / 2.0;
+        _hitboxRadius = _outerRadius + 24.0;
+
+        // Extra margin so the soft drop shadow never clips at window edges
+        _winSize = (int)Math.Ceiling((_hitboxRadius + 38.0) * 2.0);
+        _winSize = Math.Max(304, _winSize);
     }
 
     private void HitboxTimer_Tick(DispatcherQueueTimer sender, object args)
     {
         if (_isClosing || _isFlyoutOpen || _isEditMode) return;
-        // Grace period of 120ms so initial cursor placement doesn't trip dismissal
         if ((DateTime.UtcNow - _openedAt).TotalMilliseconds < 120) return;
 
         if (NativeMethods.GetCursorPos(out var pt))
@@ -240,7 +361,6 @@ public sealed class RadialMenuWindow : Window
 
     private void CanvasRoot_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        // Clicking transparent background dismisses unless in edit mode or flyout open
         if (!_isEditMode && !_isFlyoutOpen)
         {
             Dismiss();
@@ -286,11 +406,8 @@ public sealed class RadialMenuWindow : Window
     private void PositionAtCursor(int winSize)
     {
         NativeMethods.GetCursorPos(out var pt);
-        int centerX = pt.X;
-        int centerY = pt.Y;
-
-        int x = centerX - winSize / 2;
-        int y = centerY - winSize / 2;
+        int x = pt.X - winSize / 2;
+        int y = pt.Y - winSize / 2;
 
         try
         {
@@ -311,26 +428,124 @@ public sealed class RadialMenuWindow : Window
 
         AppWindow.MoveAndResize(new RectInt32(x, y, winSize, winSize));
 
-        // Screen center point of the menu cluster
         _screenCenterX = x + winSize / 2;
         _screenCenterY = y + winSize / 2;
     }
 
-    private void BuildFloatingIconsUi(int winSize, double orbitRadius, double itemSize)
+    private static Geometry BuildSliceGeometry(
+        double cx, double cy,
+        double innerRadius, double outerRadius,
+        double startAngle, double endAngle,
+        int totalCount,
+        double gapPx = 4.0,
+        double cornerRadius = 10.0)
+    {
+        // Single app: full donut ring
+        if (totalCount == 1)
+        {
+            var group = new GeometryGroup { FillRule = FillRule.EvenOdd };
+            group.Children.Add(new EllipseGeometry { Center = new Windows.Foundation.Point(cx, cy), RadiusX = outerRadius, RadiusY = outerRadius });
+            group.Children.Add(new EllipseGeometry { Center = new Windows.Foundation.Point(cx, cy), RadiusX = innerRadius, RadiusY = innerRadius });
+            return group;
+        }
+
+        double halfGap = gapPx / 2.0;
+        double r = Math.Min(cornerRadius, (outerRadius - innerRadius) * 0.35);
+
+        double gapIn = Math.Asin(Math.Clamp(halfGap / innerRadius, 0, 0.9));
+        double gapOut = Math.Asin(Math.Clamp(halfGap / outerRadius, 0, 0.9));
+
+        double aIn1 = startAngle + gapIn;
+        double aIn2 = endAngle - gapIn;
+        double aOut1 = startAngle + gapOut;
+        double aOut2 = endAngle - gapOut;
+
+        double arcOffIn = Math.Min(r / innerRadius, (aIn2 - aIn1) * 0.4);
+        double arcOffOut = Math.Min(r / outerRadius, (aOut2 - aOut1) * 0.4);
+
+        double rIn = innerRadius + r;
+        double rOut = outerRadius - r;
+        double gapRIn = Math.Asin(Math.Clamp(halfGap / rIn, 0, 0.9));
+        double gapROut = Math.Asin(Math.Clamp(halfGap / rOut, 0, 0.9));
+
+        Windows.Foundation.Point Pt(double rad, double ang) =>
+            new(cx + rad * Math.Cos(ang), cy + rad * Math.Sin(ang));
+
+        var fig = new PathFigure
+        {
+            StartPoint = Pt(rIn, startAngle + gapRIn),
+            IsClosed = true,
+            IsFilled = true
+        };
+
+        // Left radial edge -> outer-start rounded corner
+        fig.Segments.Add(new LineSegment { Point = Pt(rOut, startAngle + gapROut) });
+        fig.Segments.Add(new QuadraticBezierSegment
+        {
+            Point1 = Pt(outerRadius, aOut1),
+            Point2 = Pt(outerRadius, aOut1 + arcOffOut)
+        });
+
+        // Outer arc -> outer-end rounded corner
+        double outerSweep = (aOut2 - arcOffOut) - (aOut1 + arcOffOut);
+        fig.Segments.Add(new ArcSegment
+        {
+            Point = Pt(outerRadius, aOut2 - arcOffOut),
+            Size = new Windows.Foundation.Size(outerRadius, outerRadius),
+            SweepDirection = SweepDirection.Clockwise,
+            IsLargeArc = outerSweep > Math.PI
+        });
+        fig.Segments.Add(new QuadraticBezierSegment
+        {
+            Point1 = Pt(outerRadius, aOut2),
+            Point2 = Pt(rOut, endAngle - gapROut)
+        });
+
+        // Right radial edge -> inner-end rounded corner
+        fig.Segments.Add(new LineSegment { Point = Pt(rIn, endAngle - gapRIn) });
+        fig.Segments.Add(new QuadraticBezierSegment
+        {
+            Point1 = Pt(innerRadius, aIn2),
+            Point2 = Pt(innerRadius, aIn2 - arcOffIn)
+        });
+
+        // Inner arc -> inner-start rounded corner
+        double innerSweep = (aIn2 - arcOffIn) - (aIn1 + arcOffIn);
+        fig.Segments.Add(new ArcSegment
+        {
+            Point = Pt(innerRadius, aIn1 + arcOffIn),
+            Size = new Windows.Foundation.Size(innerRadius, innerRadius),
+            SweepDirection = SweepDirection.Counterclockwise,
+            IsLargeArc = innerSweep > Math.PI
+        });
+        fig.Segments.Add(new QuadraticBezierSegment
+        {
+            Point1 = Pt(innerRadius, aIn1),
+            Point2 = fig.StartPoint
+        });
+
+        var geom = new PathGeometry();
+        geom.Figures.Add(fig);
+        return geom;
+    }
+
+    private void BuildSlicesUi(int winSize, double orbitRadius, double iconSize)
     {
         double center = winSize / 2.0;
-        _itemButtons.Clear();
+        _slicePaths.Clear();
+        _sliceContainers.Clear();
 
+        var palette = CreateFluent2Palette();
         var apps = _group.Apps;
 
-        // If in edit mode, show a small center pill indicating Edit Mode
+        // Center hub
         if (_isEditMode)
         {
             var centerPill = new Border
             {
                 CornerRadius = new CornerRadius(16),
-                Background = (Brush)Application.Current.Resources["SolidBackgroundFillColorSecondaryBrush"],
-                BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+                Background = palette.CenterHubFill,
+                BorderBrush = palette.ElevationStroke,
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(10, 5, 8, 5)
             };
@@ -344,7 +559,7 @@ public sealed class RadialMenuWindow : Window
 
             pillStack.Children.Add(new FontIcon
             {
-                Glyph = "\uE70F", // Pencil / Edit
+                Glyph = "\uE70F",
                 FontSize = 11,
                 Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"],
                 VerticalAlignment = VerticalAlignment.Center
@@ -375,39 +590,55 @@ public sealed class RadialMenuWindow : Window
 
             centerPill.Child = pillStack;
             centerPill.Measure(new Windows.Foundation.Size(200, 50));
-            double pillW = 160;
+            double pillW = Math.Max(140, centerPill.DesiredSize.Width);
             double pillH = 34;
             Canvas.SetLeft(centerPill, center - (pillW / 2.0));
             Canvas.SetTop(centerPill, center - (pillH / 2.0));
+            Canvas.SetZIndex(centerPill, 20);
             _canvasRoot.Children.Add(centerPill);
         }
-
-        if (!_isEditMode)
+        else if (ShowCenterCircle)
         {
-            var centerAnchor = new Border
+            double discDiameter = (_innerRadius * 2.0) - 8.0;
+            var centerContainer = new Grid
             {
-                Width = 6,
-                Height = 6,
-                CornerRadius = new CornerRadius(3),
-                Background = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"],
-                Opacity = 0.5,
+                Width = discDiameter,
+                Height = discDiameter,
                 IsHitTestVisible = false
             };
-            Canvas.SetLeft(centerAnchor, center - 3);
-            Canvas.SetTop(centerAnchor, center - 3);
-            _canvasRoot.Children.Add(centerAnchor);
+            var centerShadowHost = new Grid
+            {
+                Width = discDiameter,
+                Height = discDiameter,
+                IsHitTestVisible = false
+            };
+            var centerEllipse = new Microsoft.UI.Xaml.Shapes.Ellipse
+            {
+                Width = discDiameter,
+                Height = discDiameter,
+                Fill = palette.CenterHubFill,
+                Stroke = palette.CenterStroke,
+                StrokeThickness = 1,
+                IsHitTestVisible = false
+            };
+            AttachShapeDropShadow(centerShadowHost, centerEllipse, discDiameter, discDiameter, palette.IsDark);
+            centerContainer.Children.Add(centerShadowHost);
+            centerContainer.Children.Add(centerEllipse);
+
+            Canvas.SetLeft(centerContainer, center - (discDiameter / 2.0));
+            Canvas.SetTop(centerContainer, center - (discDiameter / 2.0));
+            _canvasRoot.Children.Add(centerContainer);
         }
 
         if (apps.Count == 0 && !_isEditMode)
         {
-            // Empty state badge
             var emptyCard = new Border
             {
                 Width = 140,
                 Height = 44,
                 CornerRadius = new CornerRadius(10),
-                Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-                BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+                Background = palette.EvenSliceFill,
+                BorderBrush = palette.ElevationStroke,
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(10, 6, 10, 6)
             };
@@ -439,193 +670,181 @@ public sealed class RadialMenuWindow : Window
         }
 
         int totalItems = apps.Count + (_isEditMode ? 1 : 0);
-        var entranceStoryboard = new Storyboard();
+        double sliceSpan = (2.0 * Math.PI) / totalItems;
+        double startOffset = (totalItems % 2 == 0) ? (sliceSpan / 2.0) : 0.0;
 
         for (int i = 0; i < apps.Count; i++)
         {
             var app = apps[i];
-            // Distribute clockwise starting from 12 o'clock (-PI / 2)
-            double angle = -Math.PI / 2.0 + (2.0 * Math.PI * i / totalItems);
+            double centerAngle = -Math.PI / 2.0 + startOffset + (i * sliceSpan);
+            Brush sliceFill = (UseZebraStyle && (i % 2 != 0)) ? palette.OddSliceFill : palette.EvenSliceFill;
 
-            double targetX = center + orbitRadius * Math.Cos(angle) - (itemSize / 2.0);
-            double targetY = center + orbitRadius * Math.Sin(angle) - (itemSize / 2.0);
+            var (container, slicePath, iconCenterX, iconCenterY) =
+                CreateSliceItem(app, centerAngle, sliceSpan, totalItems, orbitRadius, iconSize, sliceFill, palette);
 
-            var (itemContainer, appBtn, scaleTrans, transTrans) = CreateFloatingAppItem(app, itemSize);
-            _itemButtons.Add(appBtn);
+            _slicePaths.Add(slicePath);
+            _sliceContainers.Add(container);
 
-            Canvas.SetLeft(itemContainer, targetX);
-            Canvas.SetTop(itemContainer, targetY);
-            _canvasRoot.Children.Add(itemContainer);
+            Canvas.SetLeft(container, 0);
+            Canvas.SetTop(container, 0);
+            _canvasRoot.Children.Add(container);
 
-            // Staggered delayed train bloom entrance setup
-            double deltaX = (center - (itemSize / 2.0)) - targetX;
-            double deltaY = (center - (itemSize / 2.0)) - targetY;
-
-            transTrans.X = deltaX;
-            transTrans.Y = deltaY;
-            scaleTrans.ScaleX = 0.15;
-            scaleTrans.ScaleY = 0.15;
-            itemContainer.Opacity = 0.0;
-
-            // Delayed train stagger: each item begins i * 35ms after the previous
-            var itemDelay = TimeSpan.FromMilliseconds(i * 35);
-            var animDuration = TimeSpan.FromMilliseconds(220);
-            var ease = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.35 };
-
-            var daTransX = new DoubleAnimation
-            {
-                From = deltaX,
-                To = 0,
-                BeginTime = itemDelay,
-                Duration = new Duration(animDuration),
-                EasingFunction = ease
-            };
-            Storyboard.SetTarget(daTransX, transTrans);
-            Storyboard.SetTargetProperty(daTransX, "X");
-            entranceStoryboard.Children.Add(daTransX);
-
-            var daTransY = new DoubleAnimation
-            {
-                From = deltaY,
-                To = 0,
-                BeginTime = itemDelay,
-                Duration = new Duration(animDuration),
-                EasingFunction = ease
-            };
-            Storyboard.SetTarget(daTransY, transTrans);
-            Storyboard.SetTargetProperty(daTransY, "Y");
-            entranceStoryboard.Children.Add(daTransY);
-
-            var daScaleX = new DoubleAnimation
-            {
-                From = 0.15,
-                To = 1.0,
-                BeginTime = itemDelay,
-                Duration = new Duration(animDuration),
-                EasingFunction = ease
-            };
-            Storyboard.SetTarget(daScaleX, scaleTrans);
-            Storyboard.SetTargetProperty(daScaleX, "ScaleX");
-            entranceStoryboard.Children.Add(daScaleX);
-
-            var daScaleY = new DoubleAnimation
-            {
-                From = 0.15,
-                To = 1.0,
-                BeginTime = itemDelay,
-                Duration = new Duration(animDuration),
-                EasingFunction = ease
-            };
-            Storyboard.SetTarget(daScaleY, scaleTrans);
-            Storyboard.SetTargetProperty(daScaleY, "ScaleY");
-            entranceStoryboard.Children.Add(daScaleY);
-
-            var daOpacity = new DoubleAnimation
-            {
-                From = 0.0,
-                To = 1.0,
-                BeginTime = itemDelay,
-                Duration = new Duration(TimeSpan.FromMilliseconds(160))
-            };
-            Storyboard.SetTarget(daOpacity, itemContainer);
-            Storyboard.SetTargetProperty(daOpacity, "Opacity");
-            entranceStoryboard.Children.Add(daOpacity);
+            StartSliceCompositionEntrance(container, center, iconCenterX, iconCenterY, i);
         }
 
-        // If in edit mode, add the "+ Add App" button as the final item in the orbit ring
         if (_isEditMode)
         {
             int addIndex = apps.Count;
-            double angle = -Math.PI / 2.0 + (2.0 * Math.PI * addIndex / totalItems);
-            double targetX = center + orbitRadius * Math.Cos(angle) - (itemSize / 2.0);
-            double targetY = center + orbitRadius * Math.Sin(angle) - (itemSize / 2.0);
+            double centerAngle = -Math.PI / 2.0 + startOffset + (addIndex * sliceSpan);
+            Brush addFill = (UseZebraStyle && (addIndex % 2 != 0)) ? palette.OddSliceFill : palette.EvenSliceFill;
 
-            var (addContainer, addBtn, scaleTrans, transTrans) = CreateAddAppItem(itemSize);
+            var (addContainer, iconCenterX, iconCenterY) =
+                CreateAddAppSliceItem(centerAngle, sliceSpan, totalItems, orbitRadius, addFill, palette);
 
-            Canvas.SetLeft(addContainer, targetX);
-            Canvas.SetTop(addContainer, targetY);
+            Canvas.SetLeft(addContainer, 0);
+            Canvas.SetTop(addContainer, 0);
             _canvasRoot.Children.Add(addContainer);
 
-            double deltaX = (center - (itemSize / 2.0)) - targetX;
-            double deltaY = (center - (itemSize / 2.0)) - targetY;
-
-            transTrans.X = deltaX;
-            transTrans.Y = deltaY;
-            scaleTrans.ScaleX = 0.15;
-            scaleTrans.ScaleY = 0.15;
-            addContainer.Opacity = 0.0;
-
-            var itemDelay = TimeSpan.FromMilliseconds(addIndex * 35);
-            var animDuration = TimeSpan.FromMilliseconds(220);
-            var ease = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.35 };
-
-            var daTransX = new DoubleAnimation { From = deltaX, To = 0, BeginTime = itemDelay, Duration = new Duration(animDuration), EasingFunction = ease };
-            Storyboard.SetTarget(daTransX, transTrans); Storyboard.SetTargetProperty(daTransX, "X"); entranceStoryboard.Children.Add(daTransX);
-
-            var daTransY = new DoubleAnimation { From = deltaY, To = 0, BeginTime = itemDelay, Duration = new Duration(animDuration), EasingFunction = ease };
-            Storyboard.SetTarget(daTransY, transTrans); Storyboard.SetTargetProperty(daTransY, "Y"); entranceStoryboard.Children.Add(daTransY);
-
-            var daScaleX = new DoubleAnimation { From = 0.15, To = 1.0, BeginTime = itemDelay, Duration = new Duration(animDuration), EasingFunction = ease };
-            Storyboard.SetTarget(daScaleX, scaleTrans); Storyboard.SetTargetProperty(daScaleX, "ScaleX"); entranceStoryboard.Children.Add(daScaleX);
-
-            var daScaleY = new DoubleAnimation { From = 0.15, To = 1.0, BeginTime = itemDelay, Duration = new Duration(animDuration), EasingFunction = ease };
-            Storyboard.SetTarget(daScaleY, scaleTrans); Storyboard.SetTargetProperty(daScaleY, "ScaleY"); entranceStoryboard.Children.Add(daScaleY);
-
-            var daOpacity = new DoubleAnimation { From = 0.0, To = 1.0, BeginTime = itemDelay, Duration = new Duration(TimeSpan.FromMilliseconds(160)) };
-            Storyboard.SetTarget(daOpacity, addContainer); Storyboard.SetTargetProperty(daOpacity, "Opacity"); entranceStoryboard.Children.Add(daOpacity);
+            StartSliceCompositionEntrance(addContainer, center, iconCenterX, iconCenterY, addIndex);
         }
-
-        entranceStoryboard.Begin();
     }
 
-    private (Grid container, Button button, ScaleTransform scale, TranslateTransform trans) CreateFloatingAppItem(AppEntry app, double size)
+    private static void StartSliceCompositionEntrance(
+        Grid container,
+        double center,
+        double iconCenterX,
+        double iconCenterY,
+        int index)
     {
+        var visual = ElementCompositionPreview.GetElementVisual(container);
+        var compositor = visual.Compositor;
+
+        visual.CenterPoint = new Vector3((float)iconCenterX, (float)iconCenterY, 0f);
+
+        float deltaX = (float)(center - iconCenterX) * 0.35f;
+        float deltaY = (float)(center - iconCenterY) * 0.35f;
+
+        visual.Offset = new Vector3(deltaX, deltaY, 0f);
+        visual.Scale = new Vector3(0.76f, 0.76f, 1f);
+        visual.Opacity = 0f;
+
+        var delay = TimeSpan.FromMilliseconds(index * 28);
+        var duration = TimeSpan.FromMilliseconds(190);
+        var backEase = compositor.CreateCubicBezierEasingFunction(new Vector2(0.34f, 1.42f), new Vector2(0.64f, 1f));
+        var fadeEase = compositor.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0f), new Vector2(0f, 1f));
+
+        var offsetAnim = compositor.CreateVector3KeyFrameAnimation();
+        offsetAnim.DelayTime = delay;
+        offsetAnim.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+        offsetAnim.Duration = duration;
+        offsetAnim.InsertKeyFrame(0f, new Vector3(deltaX, deltaY, 0f));
+        offsetAnim.InsertKeyFrame(1f, Vector3.Zero, backEase);
+
+        var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
+        scaleAnim.DelayTime = delay;
+        scaleAnim.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+        scaleAnim.Duration = duration;
+        scaleAnim.InsertKeyFrame(0f, new Vector3(0.76f, 0.76f, 1f));
+        scaleAnim.InsertKeyFrame(1f, Vector3.One, backEase);
+
+        var opacityAnim = compositor.CreateScalarKeyFrameAnimation();
+        opacityAnim.DelayTime = delay;
+        opacityAnim.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+        opacityAnim.Duration = TimeSpan.FromMilliseconds(130);
+        opacityAnim.InsertKeyFrame(0f, 0f);
+        opacityAnim.InsertKeyFrame(1f, 1f, fadeEase);
+
+        visual.StartAnimation("Offset", offsetAnim);
+        visual.StartAnimation("Scale", scaleAnim);
+        visual.StartAnimation("Opacity", opacityAnim);
+    }
+
+    private static void AnimateSliceScale(Grid container, float targetScale, int durationMs = 120)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(container);
+        var compositor = visual.Compositor;
+        var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0f), new Vector2(0f, 1f));
+
+        var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
+        scaleAnim.Duration = TimeSpan.FromMilliseconds(durationMs);
+        scaleAnim.InsertKeyFrame(1f, new Vector3(targetScale, targetScale, 1f), ease);
+        visual.StartAnimation("Scale", scaleAnim);
+    }
+
+    private (Grid container, Microsoft.UI.Xaml.Shapes.Path slicePath, double iconCenterX, double iconCenterY)
+        CreateSliceItem(
+            AppEntry app,
+            double centerAngle,
+            double sliceSpan,
+            int totalItems,
+            double orbitRadius,
+            double iconSize,
+            Brush sliceFill,
+            FluentRadialPalette palette)
+    {
+        double center = _winSize / 2.0;
+        double startAngle = centerAngle - (sliceSpan / 2.0);
+        double endAngle = centerAngle + (sliceSpan / 2.0);
+
+        double iconCenterX = center + orbitRadius * Math.Cos(centerAngle);
+        double iconCenterY = center + orbitRadius * Math.Sin(centerAngle);
+
         var container = new Grid
         {
-            Width = size,
-            Height = size
+            Width = _winSize,
+            Height = _winSize
         };
 
-        var btn = new Button
+        var shadowHost = new Grid
         {
-            Width = size,
-            Height = size,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(12),
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
-            BorderThickness = new Thickness(1),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center
+            Width = _winSize,
+            Height = _winSize,
+            IsHitTestVisible = false
         };
 
-        ToolTipService.SetToolTip(btn, app.Name);
-
-        var contentGrid = new Grid
+        var slicePath = new Microsoft.UI.Xaml.Shapes.Path
         {
-            Width = size,
-            Height = size
+            Data = BuildSliceGeometry(center, center, _innerRadius, _outerRadius, startAngle, endAngle, totalItems),
+            Fill = sliceFill,
+            Stroke = palette.ElevationStroke,
+            StrokeThickness = 1
+        };
+
+        AttachShapeDropShadow(shadowHost, slicePath, _winSize, _winSize, palette.IsDark);
+        ToolTipService.SetToolTip(slicePath, app.Name);
+        slicePath.ContextFlyout = CreateAppContextMenu(app);
+
+        // Optional Fluent 2 glass tile well around each app icon
+        var iconHost = new Grid
+        {
+            Width = 38,
+            Height = 38,
+            CornerRadius = new CornerRadius(8),
+            Background = ShowAppIconBorder ? palette.IconWellFill : null,
+            BorderBrush = ShowAppIconBorder ? palette.IconWellBorder : null,
+            BorderThickness = ShowAppIconBorder ? new Thickness(1) : new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(iconCenterX - 19, iconCenterY - 19, 0, 0),
+            IsHitTestVisible = false
         };
 
         var img = new Image
         {
-            Width = 28,
-            Height = 28,
+            Width = iconSize,
+            Height = iconSize,
             Stretch = Stretch.Uniform,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
 
-        // Load Icon
         _ = System.Threading.Tasks.Task.Run(() =>
         {
-            string? iconPath = null;
             if (!string.IsNullOrEmpty(app.IconPath) && File.Exists(app.IconPath))
-                iconPath = app.IconPath;
-            else if (!string.IsNullOrEmpty(app.ExePath))
-                iconPath = IconHelper.GetOrExtractIcon(app.ExePath);
-
-            return iconPath;
+                return (string?)app.IconPath;
+            if (!string.IsNullOrEmpty(app.ExePath))
+                return IconHelper.GetOrExtractIcon(app.ExePath);
+            return (string?)null;
         }).ContinueWith(t =>
         {
             DispatcherQueue.TryEnqueue(() =>
@@ -634,79 +853,60 @@ public sealed class RadialMenuWindow : Window
                 {
                     try
                     {
-                        var bi = new BitmapImage(new Uri(t.Result));
+                        var bi = new BitmapImage(new Uri(t.Result))
+                        {
+                            DecodePixelWidth = 56,
+                            DecodePixelHeight = 56
+                        };
                         img.Source = bi;
                     }
                     catch { }
                 }
                 else
                 {
-                    contentGrid.Children.Clear();
-                    contentGrid.Children.Add(new FontIcon
+                    iconHost.Children.Clear();
+                    iconHost.Children.Add(new FontIcon
                     {
                         Glyph = "\uE71D",
-                        FontSize = 20,
+                        FontSize = 18,
                         Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"]
                     });
                 }
             });
         });
 
-        contentGrid.Children.Add(img);
-        btn.Content = contentGrid;
+        iconHost.Children.Add(img);
+        container.Children.Add(shadowHost);
+        container.Children.Add(slicePath);
+        container.Children.Add(iconHost);
 
-        // Context menu (Right Click)
-        var contextMenu = CreateAppContextMenu(app);
-        btn.ContextFlyout = contextMenu;
-
-        // Transform Group supporting both Blossom entrance and Hover scaling
-        var transformGroup = new TransformGroup();
-        var scaleTrans = new ScaleTransform { CenterX = size / 2.0, CenterY = size / 2.0, ScaleX = 1.0, ScaleY = 1.0 };
-        var transTrans = new TranslateTransform();
-        transformGroup.Children.Add(scaleTrans);
-        transformGroup.Children.Add(transTrans);
-        container.RenderTransform = transformGroup;
-
-        // Hover scale and color states
-        btn.PointerEntered += (_, _) =>
+        slicePath.PointerEntered += (_, _) =>
         {
-            btn.BorderBrush = (Brush)Application.Current.Resources["ControlElevationBorderBrush"];
-            btn.Background = (Brush)Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"];
-
-            var sb = new Storyboard();
-            var daX = new DoubleAnimation { To = 1.06, Duration = new Duration(TimeSpan.FromMilliseconds(120)), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-            var daY = new DoubleAnimation { To = 1.06, Duration = new Duration(TimeSpan.FromMilliseconds(120)), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-            Storyboard.SetTarget(daX, scaleTrans); Storyboard.SetTargetProperty(daX, "ScaleX");
-            Storyboard.SetTarget(daY, scaleTrans); Storyboard.SetTargetProperty(daY, "ScaleY");
-            sb.Children.Add(daX); sb.Children.Add(daY);
-            sb.Begin();
+            Canvas.SetZIndex(container, 10);
+            slicePath.Fill = palette.HoverSliceFill;
+            slicePath.Stroke = palette.HoverStroke;
+            AnimateSliceScale(container, 1.05f, 120);
         };
 
-        btn.PointerExited += (_, _) =>
+        slicePath.PointerExited += (_, _) =>
         {
-            btn.BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"];
-            btn.Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"];
-
-            var sb = new Storyboard();
-            var daX = new DoubleAnimation { To = 1.0, Duration = new Duration(TimeSpan.FromMilliseconds(120)), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-            var daY = new DoubleAnimation { To = 1.0, Duration = new Duration(TimeSpan.FromMilliseconds(120)), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-            Storyboard.SetTarget(daX, scaleTrans); Storyboard.SetTargetProperty(daX, "ScaleX");
-            Storyboard.SetTarget(daY, scaleTrans); Storyboard.SetTargetProperty(daY, "ScaleY");
-            sb.Children.Add(daX); sb.Children.Add(daY);
-            sb.Begin();
+            Canvas.SetZIndex(container, 0);
+            slicePath.Fill = sliceFill;
+            slicePath.Stroke = palette.ElevationStroke;
+            AnimateSliceScale(container, 1.0f, 120);
         };
 
-        // Launch app on click and auto-dismiss (unless in edit mode)
-        btn.Click += (_, _) =>
+        slicePath.PointerPressed += (_, e) =>
         {
             if (_isEditMode) return;
-            LaunchApp(app);
-            Dismiss();
+            if (e.GetCurrentPoint(slicePath).Properties.IsLeftButtonPressed)
+            {
+                e.Handled = true;
+                LaunchApp(app);
+                Dismiss();
+            }
         };
 
-        container.Children.Add(btn);
-
-        // Edit Mode Remove Badge (Top-Right)
         if (_isEditMode)
         {
             var removeBtn = new Button
@@ -714,120 +914,125 @@ public sealed class RadialMenuWindow : Window
                 Width = 20,
                 Height = 20,
                 Padding = new Thickness(0),
-                HorizontalAlignment = HorizontalAlignment.Right,
+                HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 2, 2, 0),
+                Margin = new Thickness(iconCenterX + 8, iconCenterY - 26, 0, 0),
                 CornerRadius = new CornerRadius(6),
-                Background = (Brush)Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"],
-                BorderBrush = (Brush)Application.Current.Resources["ControlElevationBorderBrush"],
+                Background = palette.HoverSliceFill,
+                BorderBrush = palette.ElevationStroke,
                 BorderThickness = new Thickness(1),
-                Visibility = Visibility.Visible
+                Content = new FontIcon
+                {
+                    Glyph = "\uE711",
+                    FontSize = 8,
+                    Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+                }
             };
             ToolTipService.SetToolTip(removeBtn, $"Remove {app.Name}");
-            removeBtn.Content = new FontIcon
-            {
-                Glyph = "\uE711",
-                FontSize = 8,
-                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
-            };
-            removeBtn.Click += (s, e) =>
-            {
-                RemoveApp(app);
-            };
+            removeBtn.Click += (_, _) => RemoveApp(app);
             container.Children.Add(removeBtn);
         }
 
-        return (container, btn, scaleTrans, transTrans);
+        return (container, slicePath, iconCenterX, iconCenterY);
     }
 
-    private (Grid container, Button button, ScaleTransform scale, TranslateTransform trans) CreateAddAppItem(double size)
+    private (Grid container, double iconCenterX, double iconCenterY)
+        CreateAddAppSliceItem(
+            double centerAngle,
+            double sliceSpan,
+            int totalItems,
+            double orbitRadius,
+            Brush sliceFill,
+            FluentRadialPalette palette)
     {
+        double center = _winSize / 2.0;
+        double startAngle = centerAngle - (sliceSpan / 2.0);
+        double endAngle = centerAngle + (sliceSpan / 2.0);
+
+        double iconCenterX = center + orbitRadius * Math.Cos(centerAngle);
+        double iconCenterY = center + orbitRadius * Math.Sin(centerAngle);
+
         var container = new Grid
         {
-            Width = size,
-            Height = size
+            Width = _winSize,
+            Height = _winSize
         };
 
-        var btn = new Button
+        var shadowHost = new Grid
         {
-            Width = size,
-            Height = size,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(12),
-            Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["ControlElevationBorderBrush"],
-            BorderThickness = new Thickness(1.5),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center
+            Width = _winSize,
+            Height = _winSize,
+            IsHitTestVisible = false
         };
 
-        ToolTipService.SetToolTip(btn, "Add application to radial menu");
-
-        btn.Content = new FontIcon
+        var slicePath = new Microsoft.UI.Xaml.Shapes.Path
         {
-            Glyph = "\uE710", // Plus / Add
+            Data = BuildSliceGeometry(center, center, _innerRadius, _outerRadius, startAngle, endAngle, totalItems),
+            Fill = sliceFill,
+            Stroke = palette.ElevationStroke,
+            StrokeThickness = 1.5
+        };
+
+        AttachShapeDropShadow(shadowHost, slicePath, _winSize, _winSize, palette.IsDark);
+        ToolTipService.SetToolTip(slicePath, "Add application to radial menu");
+
+        var addIcon = new FontIcon
+        {
+            Glyph = "\uE710",
             FontSize = 18,
-            Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"]
+            Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"],
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(iconCenterX - 9, iconCenterY - 9, 0, 0),
+            IsHitTestVisible = false
         };
 
-        btn.Click += (_, _) => ShowAddAppMenu(btn);
+        container.Children.Add(shadowHost);
+        container.Children.Add(slicePath);
+        container.Children.Add(addIcon);
 
-        var transformGroup = new TransformGroup();
-        var scaleTrans = new ScaleTransform { CenterX = size / 2.0, CenterY = size / 2.0, ScaleX = 1.0, ScaleY = 1.0 };
-        var transTrans = new TranslateTransform();
-        transformGroup.Children.Add(scaleTrans);
-        transformGroup.Children.Add(transTrans);
-        container.RenderTransform = transformGroup;
-
-        btn.PointerEntered += (_, _) =>
+        slicePath.PointerEntered += (_, _) =>
         {
-            btn.BorderBrush = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
-            btn.Background = (Brush)Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"];
-
-            var sb = new Storyboard();
-            var daX = new DoubleAnimation { To = 1.15, Duration = new Duration(TimeSpan.FromMilliseconds(90)), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-            var daY = new DoubleAnimation { To = 1.15, Duration = new Duration(TimeSpan.FromMilliseconds(90)), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-            Storyboard.SetTarget(daX, scaleTrans); Storyboard.SetTargetProperty(daX, "ScaleX");
-            Storyboard.SetTarget(daY, scaleTrans); Storyboard.SetTargetProperty(daY, "ScaleY");
-            sb.Children.Add(daX); sb.Children.Add(daY);
-            sb.Begin();
+            Canvas.SetZIndex(container, 10);
+            slicePath.Fill = palette.HoverSliceFill;
+            slicePath.Stroke = palette.HoverStroke;
+            AnimateSliceScale(container, 1.06f, 90);
         };
 
-        btn.PointerExited += (_, _) =>
+        slicePath.PointerExited += (_, _) =>
         {
-            btn.BorderBrush = (Brush)Application.Current.Resources["ControlElevationBorderBrush"];
-            btn.Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"];
-
-            var sb = new Storyboard();
-            var daX = new DoubleAnimation { To = 1.0, Duration = new Duration(TimeSpan.FromMilliseconds(90)), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-            var daY = new DoubleAnimation { To = 1.0, Duration = new Duration(TimeSpan.FromMilliseconds(90)), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-            Storyboard.SetTarget(daX, scaleTrans); Storyboard.SetTargetProperty(daX, "ScaleX");
-            Storyboard.SetTarget(daY, scaleTrans); Storyboard.SetTargetProperty(daY, "ScaleY");
-            sb.Children.Add(daX); sb.Children.Add(daY);
-            sb.Begin();
+            Canvas.SetZIndex(container, 0);
+            slicePath.Fill = sliceFill;
+            slicePath.Stroke = palette.ElevationStroke;
+            AnimateSliceScale(container, 1.0f, 90);
         };
 
-        container.Children.Add(btn);
-        return (container, btn, scaleTrans, transTrans);
+        slicePath.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(slicePath).Properties.IsLeftButtonPressed)
+            {
+                e.Handled = true;
+                ShowAddAppMenu(slicePath);
+            }
+        };
+
+        return (container, iconCenterX, iconCenterY);
     }
 
     private MenuFlyout CreateAppContextMenu(AppEntry app)
     {
         var menu = new MenuFlyout();
 
-        // 1. Open
         var openItem = new MenuFlyoutItem { Text = "Open" };
         openItem.Icon = new FontIcon { Glyph = "\uE768" };
         openItem.Click += (_, _) => { LaunchApp(app); Dismiss(); };
         menu.Items.Add(openItem);
 
-        // 2. Run as administrator
         var adminItem = new MenuFlyoutItem { Text = "Run as administrator" };
         adminItem.Icon = new FontIcon { Glyph = "\uE7EF" };
         adminItem.Click += (_, _) => { LaunchAppAsAdmin(app); Dismiss(); };
         menu.Items.Add(adminItem);
 
-        // 3. Open file location
         if (!string.IsNullOrEmpty(app.ExePath))
         {
             var locItem = new MenuFlyoutItem { Text = "Open file location" };
@@ -838,22 +1043,16 @@ public sealed class RadialMenuWindow : Window
 
         menu.Items.Add(new MenuFlyoutSeparator());
 
-        // 4. Edit group (toggles edit mode)
         var editItem = new MenuFlyoutItem { Text = _isEditMode ? "Done editing" : "Edit group" };
         editItem.Icon = new FontIcon { Glyph = "\uE70F" };
-        editItem.Click += (_, _) =>
-        {
-            ToggleEditMode();
-        };
+        editItem.Click += (_, _) => ToggleEditMode();
         menu.Items.Add(editItem);
 
-        // 5. Remove from radial menu
         var removeItem = new MenuFlyoutItem { Text = "Remove from radial menu" };
         removeItem.Icon = new FontIcon { Glyph = "\uE74D" };
-        removeItem.Click += (_, _) => { RemoveApp(app); };
+        removeItem.Click += (_, _) => RemoveApp(app);
         menu.Items.Add(removeItem);
 
-        // 6. Full settings in TaskTile
         var settingsItem = new MenuFlyoutItem { Text = "Group settings in TaskTile" };
         settingsItem.Icon = new FontIcon { Glyph = "\uE713" };
         settingsItem.Click += (_, _) =>
@@ -916,10 +1115,7 @@ public sealed class RadialMenuWindow : Window
                 },
                 onBrowseFile: () =>
                 {
-                    DispatcherQueue.TryEnqueue(() =>
-                    {
-                        ShowFilePicker();
-                    });
+                    DispatcherQueue.TryEnqueue(() => ShowFilePicker());
                 });
 
             pickerWin.Closed += (_, _) =>
@@ -998,8 +1194,11 @@ public sealed class RadialMenuWindow : Window
     private void RebuildUi()
     {
         _canvasRoot.Children.Clear();
-        CalculateDimensions(out double orbitRadius, out double itemSize);
-        BuildFloatingIconsUi(_winSize, orbitRadius, itemSize);
+        CalculateDimensions(out double orbitRadius, out double iconSize);
+        _canvasRoot.Width = _winSize;
+        _canvasRoot.Height = _winSize;
+        AppWindow.Resize(new SizeInt32(_winSize, _winSize));
+        BuildSlicesUi(_winSize, orbitRadius, iconSize);
     }
 
     public void ToggleEditMode()
@@ -1027,7 +1226,7 @@ public sealed class RadialMenuWindow : Window
     }
 
     /// <summary>
-    /// Launches all apps in a delayed train sequence with sequential icon pulse animations.
+    /// Launches all apps in a delayed train sequence with sequential slice pulse animations.
     /// </summary>
     public void LaunchAllWithTrainAnim()
     {
@@ -1049,18 +1248,12 @@ public sealed class RadialMenuWindow : Window
                 var app = apps[i];
                 int index = i;
 
-                // Pulse the icon on UI thread
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    PulseAppButton(index);
-                });
-
-                // Launch process
+                DispatcherQueue.TryEnqueue(() => PulseSlice(index));
                 LaunchApp(app);
 
                 if (i < apps.Count - 1)
                 {
-                    await System.Threading.Tasks.Task.Delay(120); // Delayed train stagger
+                    await System.Threading.Tasks.Task.Delay(120);
                 }
             }
 
@@ -1072,23 +1265,26 @@ public sealed class RadialMenuWindow : Window
         });
     }
 
-    private void PulseAppButton(int index)
+    private void PulseSlice(int index)
     {
-        if (index < 0 || index >= _itemButtons.Count) return;
-        var btn = _itemButtons[index];
-        btn.BorderBrush = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
-        btn.Background = (Brush)Application.Current.Resources["AccentFillColorSecondaryBrush"];
+        if (index < 0 || index >= _slicePaths.Count || index >= _sliceContainers.Count) return;
+        var slicePath = _slicePaths[index];
+        var container = _sliceContainers[index];
 
-        if (btn.Parent is Grid grid && grid.RenderTransform is TransformGroup tg && tg.Children.Count > 0 && tg.Children[0] is ScaleTransform st)
-        {
-            var sb = new Storyboard();
-            var daX = new DoubleAnimation { To = 1.25, Duration = new Duration(TimeSpan.FromMilliseconds(110)), AutoReverse = true, EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-            var daY = new DoubleAnimation { To = 1.25, Duration = new Duration(TimeSpan.FromMilliseconds(110)), AutoReverse = true, EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-            Storyboard.SetTarget(daX, st); Storyboard.SetTargetProperty(daX, "ScaleX");
-            Storyboard.SetTarget(daY, st); Storyboard.SetTargetProperty(daY, "ScaleY");
-            sb.Children.Add(daX); sb.Children.Add(daY);
-            sb.Begin();
-        }
+        Canvas.SetZIndex(container, 10);
+        slicePath.Stroke = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
+        slicePath.Fill = (Brush)Application.Current.Resources["AccentFillColorSecondaryBrush"];
+
+        var visual = ElementCompositionPreview.GetElementVisual(container);
+        var compositor = visual.Compositor;
+        var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0f), new Vector2(0f, 1f));
+
+        var pulseAnim = compositor.CreateVector3KeyFrameAnimation();
+        pulseAnim.Duration = TimeSpan.FromMilliseconds(220);
+        pulseAnim.InsertKeyFrame(0f, Vector3.One);
+        pulseAnim.InsertKeyFrame(0.5f, new Vector3(1.12f, 1.12f, 1f), ease);
+        pulseAnim.InsertKeyFrame(1f, Vector3.One, ease);
+        visual.StartAnimation("Scale", pulseAnim);
     }
 
     private static void LaunchApp(AppEntry app)
