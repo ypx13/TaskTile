@@ -190,21 +190,87 @@
 
                         <!-- Radial Menu Settings Panel -->
                         <StackPanel x:Name="RadialQuickSettingsPanel" Spacing="8" Visibility="Collapsed">
-                            <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                    BorderThickness="1" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="10">
-                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xEE94;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center"/>
-                                    <TextBlock Text="Radial pie menu orbiting your cursor" FontSize="12" TextWrapping="WrapWholeWords" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    BorderThickness="1"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}">
+                                <StackPanel>
+                                    <!-- Shortcut -->
+                                    <Grid Padding="12,7">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE765;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock Text="Shortcut" FontWeight="SemiBold" FontSize="13"/>
+                                            <TextBlock Text="Global hotkey" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                        </StackPanel>
+                                        <TextBox x:Name="RadialShortcutBox" Grid.Column="2" Width="126" PlaceholderText="Ctrl+Shift+A" TextChanged="RadialShortcutBox_TextChanged" VerticalAlignment="Center"/>
+                                    </Grid>
+
+                                    <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0"/>
+
+                                    <!-- Zebra Slices -->
+                                    <Grid Padding="12,7">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE790;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock Text="Zebra slices" FontWeight="SemiBold" FontSize="13"/>
+                                            <TextBlock Text="Alternating slice shade" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                        </StackPanel>
+                                        <ToggleSwitch x:Name="RadialZebraToggle" Grid.Column="2" OnContent="" OffContent="" Toggled="RadialFlagToggled" HorizontalAlignment="Right" MinWidth="0" Margin="0,-4,0,-4"/>
+                                    </Grid>
+
+                                    <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0"/>
+
+                                    <!-- Center Circle -->
+                                    <Grid Padding="12,7">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xEA3A;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock Text="Center circle" FontWeight="SemiBold" FontSize="13"/>
+                                            <TextBlock Text="Show hub in middle" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                        </StackPanel>
+                                        <ToggleSwitch x:Name="RadialCenterCircleToggle" Grid.Column="2" OnContent="" OffContent="" Toggled="RadialFlagToggled" HorizontalAlignment="Right" MinWidth="0" Margin="0,-4,0,-4"/>
+                                    </Grid>
+
+                                    <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0"/>
+
+                                    <!-- App Icon Border -->
+                                    <Grid Padding="12,7">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE739;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock Text="App icon border" FontWeight="SemiBold" FontSize="13"/>
+                                            <TextBlock Text="Tile frame behind icons" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                        </StackPanel>
+                                        <ToggleSwitch x:Name="RadialIconBorderToggle" Grid.Column="2" OnContent="" OffContent="" Toggled="RadialFlagToggled" HorizontalAlignment="Right" MinWidth="0" Margin="0,-4,0,-4"/>
+                                    </Grid>
                                 </StackPanel>
                             </Border>
 
-                            <TextBox x:Name="RadialShortcutBox" Header="Trigger Shortcut" PlaceholderText="e.g. Ctrl+Shift+A" TextChanged="RadialShortcutBox_TextChanged"/>
-
-                            <Button x:Name="TestRadialBtn" HorizontalAlignment="Stretch" Click="TestRadialBtn_Click" Padding="10,6">
-                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                                    <FontIcon Glyph="&#xEE94;" FontSize="12"/>
-                                    <TextBlock Text="Test Radial Menu at Cursor" FontSize="12"/>
+                            <Button x:Name="TestRadialBtn"
+                                    HorizontalAlignment="Stretch"
+                                    Click="TestRadialBtn_Click"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    Padding="10,7">
+                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xEE94;" FontSize="13"/>
+                                    <TextBlock Text="Test Radial Menu" FontSize="12" FontWeight="SemiBold"/>
                                 </StackPanel>
                             </Button>
                         </StackPanel>
@@ -258,105 +324,141 @@
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;"/></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutItem x:Name="DeleteMenuItem" Text="Delete Group" Click="DeleteButton_Click">
-                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;"/></MenuFlyoutItem.Icon>
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" Foreground="#FF5A65"/></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                 </MenuFlyout>
             </Border.ContextFlyout>
 
             <Grid>
-                <!-- Default (Classic) Card Layout (Horizontal) -->
-                <Grid x:Name="DefaultLayoutRoot" RowSpacing="12" VerticalAlignment="Center">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
+ <!-- Default (Classic) Card Layout (Horizontal) -->
+<Grid x:Name="DefaultLayoutRoot" RowSpacing="12" VerticalAlignment="Center">
+    <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
 
-                    <!-- Row 0: Icon on Left, Text on Right -->
-                    <Grid Grid.Row="0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
+    <!-- Row 0: Icon on Left, Text on Right -->
+    <Grid Grid.Row="0">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
 
-                        <!-- Icon Preview: Polished Fluent 2 rounded container -->
-                        <Grid Grid.Column="0" Width="48" Height="48" CornerRadius="10" Margin="0,0,14,0"
-                              Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                              BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                              BorderThickness="1">
-                            <!-- Placeholder grid icon if no apps -->
-                            <FontIcon x:Name="PlaceholderIcon" Glyph="&#xF168;" FontSize="22"
-                                      HorizontalAlignment="Center" VerticalAlignment="Center"
-                                      Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-                            <Image x:Name="GroupIconImage" Stretch="Uniform" Margin="4" Visibility="Collapsed"/>
-                        </Grid>
+        <Grid Grid.Column="0" Width="48" Height="48" CornerRadius="10" Margin="0,0,14,0"
+              Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+              BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+              BorderThickness="1">
+            <FontIcon x:Name="PlaceholderIcon" Glyph="&#xF168;" FontSize="22"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                      Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+            <Image x:Name="GroupIconImage" Stretch="Uniform" Margin="4" Visibility="Collapsed"/>
+        </Grid>
 
-                        <!-- Name + app count: Inline rename support -->
-                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-                            <TextBlock x:Name="GroupNameText"
-                                       Style="{ThemeResource BodyStrongTextBlockStyle}"
-                                       FontSize="16"
-                                       TextTrimming="CharacterEllipsis"
-                                       PointerPressed="GroupNameText_PointerPressed"
-                                       ToolTipService.ToolTip="Click or right-click to rename"/>
-                            <TextBox x:Name="GroupNameEditBox"
-                                     Visibility="Collapsed"
-                                     FontSize="15"
-                                     FontWeight="SemiBold"
-                                     Padding="6,3"
-                                     MinHeight="30"
-                                     BorderThickness="0,0,0,2"
-                                     CornerRadius="4,4,0,0"
-                                     PointerPressed="EditBox_PointerPressed"
-                                     KeyDown="GroupNameEditBox_KeyDown"
-                                     LostFocus="GroupNameEditBox_LostFocus"/>
-                            <TextBlock x:Name="AppCountText"
-                                       Style="{ThemeResource CaptionTextBlockStyle}"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        </StackPanel>
-                    </Grid>
+        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+            <TextBlock x:Name="GroupNameText"
+                       Style="{ThemeResource BodyStrongTextBlockStyle}"
+                       FontSize="16"
+                       TextTrimming="CharacterEllipsis"
+                       PointerPressed="GroupNameText_PointerPressed"
+                       ToolTipService.ToolTip="Click or right-click to rename"/>
+            <TextBox x:Name="GroupNameEditBox"
+                     Visibility="Collapsed"
+                     FontSize="15"
+                     FontWeight="SemiBold"
+                     Padding="6,3"
+                     MinHeight="30"
+                     BorderThickness="0,0,0,2"
+                     CornerRadius="4,4,0,0"
+                     PointerPressed="EditBox_PointerPressed"
+                     KeyDown="GroupNameEditBox_KeyDown"
+                     LostFocus="GroupNameEditBox_LostFocus"/>
+            <TextBlock x:Name="AppCountText"
+                       Style="{ThemeResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        </StackPanel>
+    </Grid>
 
-                    <!-- Row 1: Action Buttons -->
-                    <Grid Grid.Row="1">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
+    <!-- Row 1: Standard Action Buttons -->
+    <Grid x:Name="DefaultStandardButtons" Grid.Row="1">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
 
-                        <Button x:Name="PinButton"
-                                Grid.Column="0"
-                                HorizontalAlignment="Stretch"
-                                Click="PinButton_Click"
-                                CornerRadius="{ThemeResource ControlCornerRadius}"
-                                Padding="8,0"
-                                Height="32">
-                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                                <FontIcon x:Name="PinIcon" Glyph="&#xE718;" FontSize="13"/>
-                                <TextBlock x:Name="PinText" Text="Pin"
-                                           Style="{ThemeResource CaptionTextBlockStyle}"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Button>
+        <Button x:Name="PinButton"
+                Grid.Column="0"
+                HorizontalAlignment="Stretch"
+                Click="PinButton_Click"
+                CornerRadius="{ThemeResource ControlCornerRadius}"
+                Padding="8,0"
+                Height="32">
+            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                <FontIcon x:Name="PinIcon" Glyph="&#xE718;" FontSize="13"/>
+                <TextBlock x:Name="PinText" Text="Pin"
+                           Style="{ThemeResource CaptionTextBlockStyle}"
+                           VerticalAlignment="Center"/>
+            </StackPanel>
+        </Button>
 
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" Margin="8,0,0,0">
-                            <Button x:Name="SettingsButton"
-                                    Padding="0" Width="32" Height="32"
-                                    CornerRadius="{ThemeResource ControlCornerRadius}"
-                                    Click="SettingsButton_Click"
-                                    ToolTipService.ToolTip="Group settings">
-                                <FontIcon Glyph="&#xE713;" FontSize="13"/>
-                            </Button>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" Margin="8,0,0,0">
+            <Button x:Name="SettingsButton"
+                    Padding="0" Width="32" Height="32"
+                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                    Click="SettingsButton_Click"
+                    ToolTipService.ToolTip="Group settings">
+                <FontIcon Glyph="&#xE713;" FontSize="13"/>
+            </Button>
 
-                            <Button x:Name="DeleteButton"
-                                    Padding="0" Width="32" Height="32"
-                                    CornerRadius="{ThemeResource ControlCornerRadius}"
-                                    Click="DeleteButton_Click"
-                                    ToolTipService.ToolTip="Delete group">
-                                <FontIcon Glyph="&#xE74D;" FontSize="13"
-                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                            </Button>
-                        </StackPanel>
-                    </Grid>
-                </Grid>
+            <Button x:Name="DeleteButton"
+                    Padding="0" Width="32" Height="32"
+                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                    Click="DeleteButton_Click"
+                    ToolTipService.ToolTip="Delete group">
+                <FontIcon Glyph="&#xE74D;" FontSize="13" Foreground="#FF5A65"/>
+            </Button>
+        </StackPanel>
+    </Grid>
+
+    <!-- Row 1 (Radial Variant): Wider Settings + Delete Buttons -->
+    <Grid x:Name="DefaultRadialButtons" Grid.Row="1" Visibility="Collapsed" ColumnSpacing="8">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <Button Grid.Column="0"
+                HorizontalAlignment="Stretch"
+                Click="SettingsButton_Click"
+                CornerRadius="{ThemeResource ControlCornerRadius}"
+                Padding="8,0"
+                Height="32"
+                ToolTipService.ToolTip="Group settings">
+            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                <FontIcon Glyph="&#xE713;" FontSize="13"/>
+                <TextBlock Text="Settings"
+                           Style="{ThemeResource CaptionTextBlockStyle}"
+                           VerticalAlignment="Center"/>
+            </StackPanel>
+        </Button>
+
+        <Button Grid.Column="1"
+                HorizontalAlignment="Stretch"
+                Click="DeleteButton_Click"
+                CornerRadius="{ThemeResource ControlCornerRadius}"
+                Padding="8,0"
+                Height="32"
+                ToolTipService.ToolTip="Delete group">
+            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                <FontIcon Glyph="&#xE74D;" FontSize="13" Foreground="#FF5A65"/>
+                <TextBlock Text="Delete"
+                           Style="{ThemeResource CaptionTextBlockStyle}"
+                           Foreground="#FF5A65"
+                           VerticalAlignment="Center"/>
+            </StackPanel>
+        </Button>
+    </Grid>
+</Grid>
+                    
 
                 <!-- Visitor ID Card Layout (Compact Square) -->
                 <Grid x:Name="VisitorIdLayoutRoot" Visibility="Collapsed" RowSpacing="10" VerticalAlignment="Center">
@@ -375,7 +477,7 @@
                         <FontIcon x:Name="VisitorPlaceholderIcon" Glyph="&#xF168;" FontSize="38"
                                   HorizontalAlignment="Center" VerticalAlignment="Center"
                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-                        
+
                         <!-- Single App or Custom Group Icon -->
                         <Image x:Name="VisitorSingleImage" Width="60" Height="60" Stretch="Uniform"
                                HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
@@ -428,8 +530,8 @@
                                    VerticalAlignment="Center"/>
                     </StackPanel>
 
-                    <!-- Row 2: Action Buttons -->
-                    <Grid Grid.Row="2" ColumnSpacing="6" VerticalAlignment="Center">
+                    <!-- Row 2: Standard Action Buttons (Pin + Settings + Delete) -->
+                    <Grid x:Name="VisitorStandardButtons" Grid.Row="2" ColumnSpacing="6" VerticalAlignment="Center">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
@@ -467,11 +569,51 @@
                                 Click="DeleteButton_Click"
                                 ToolTipService.ToolTip="Delete group">
                             <FontIcon Glyph="&#xE74D;" FontSize="12"
-                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                      Foreground="#FF5A65"/>
                         </Button>
                     </Grid>
-                </Grid>
 
+                    <!-- Row 2 (Radial Variant): Wider Settings + Delete Buttons -->
+<!-- Row 2 (Radial Variant): Wider Settings + Delete Buttons -->
+<Grid x:Name="VisitorRadialButtons" Grid.Row="2" Visibility="Collapsed" ColumnSpacing="6" VerticalAlignment="Center">
+    <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="*"/>
+    </Grid.ColumnDefinitions>
+
+    <Button Grid.Column="0"
+            HorizontalAlignment="Stretch"
+            Click="SettingsButton_Click"
+            CornerRadius="{ThemeResource ControlCornerRadius}"
+            Padding="6,0"
+            Height="32"
+            ToolTipService.ToolTip="Group settings">
+        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+            <FontIcon Glyph="&#xE713;" FontSize="12"/>
+            <TextBlock Text="Settings"
+                       Style="{ThemeResource CaptionTextBlockStyle}"
+                       VerticalAlignment="Center"/>
+        </StackPanel>
+    </Button>
+
+    <Button Grid.Column="1"
+            HorizontalAlignment="Stretch"
+            Click="DeleteButton_Click"
+            CornerRadius="{ThemeResource ControlCornerRadius}"
+            Padding="6,0"
+            Height="32"
+            ToolTipService.ToolTip="Delete group">
+        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+            <FontIcon Glyph="&#xE74D;" FontSize="12" Foreground="#FF5A65"/>
+            <TextBlock Text="Delete"
+                       Style="{ThemeResource CaptionTextBlockStyle}"
+                       Foreground="#FF5A65"
+                       VerticalAlignment="Center"/>
+        </StackPanel>
+    </Button>
+</Grid> <!-- closes VisitorRadialButtons -->
+</Grid>     <!-- ADD THIS to close VisitorIdLayoutRoot -->
+<!-- Super Compact Card Layout (One-Line Row / Lines) -->
                 <!-- Super Compact Card Layout (One-Line Row / Lines) -->
                 <Grid x:Name="SuperCompactLayoutRoot" Visibility="Collapsed" VerticalAlignment="Center">
                     <Grid.ColumnDefinitions>
@@ -566,7 +708,7 @@
                                 Click="DeleteButton_Click"
                                 ToolTipService.ToolTip="Delete group">
                             <FontIcon Glyph="&#xE74D;" FontSize="12"
-                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                      Foreground="#FF5A65"/>
                         </Button>
                     </StackPanel>
                 </Grid>

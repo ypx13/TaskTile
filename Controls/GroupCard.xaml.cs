@@ -371,6 +371,9 @@ public sealed partial class GroupCard : UserControl
             StandardQuickSettingsPanel.Visibility = Visibility.Collapsed;
             RadialQuickSettingsPanel.Visibility = Visibility.Visible;
             RadialShortcutBox.Text = group.Shortcut ?? "Ctrl+Shift+A";
+            RadialZebraToggle.IsOn = RadialMenuWindow.UseZebraStyle;
+            RadialCenterCircleToggle.IsOn = RadialMenuWindow.ShowCenterCircle;
+            RadialIconBorderToggle.IsOn = RadialMenuWindow.ShowAppIconBorder;
         }
         else
         {
@@ -394,11 +397,21 @@ public sealed partial class GroupCard : UserControl
     {
         if (_group?.GroupType == GroupType.Radial)
         {
-            PinButton.Visibility = VisitorPinButton.Visibility = SuperCompactPinButton.Visibility = Visibility.Collapsed;
-            SettingsButton.Visibility = VisitorSettingsButton.Visibility = SuperCompactSettingsButton.Visibility = Visibility.Visible;
-            DeleteButton.Visibility = VisitorDeleteButton.Visibility = SuperCompactDeleteButton.Visibility = Visibility.Visible;
+            DefaultStandardButtons.Visibility = Visibility.Collapsed;
+            DefaultRadialButtons.Visibility = Visibility.Visible;
+            VisitorStandardButtons.Visibility = Visibility.Collapsed;
+            VisitorRadialButtons.Visibility = Visibility.Visible;
+
+            SuperCompactPinButton.Visibility = Visibility.Collapsed;
+            SuperCompactSettingsButton.Visibility = Visibility.Visible;
+            SuperCompactDeleteButton.Visibility = Visibility.Visible;
             return;
         }
+
+        DefaultStandardButtons.Visibility = Visibility.Visible;
+        DefaultRadialButtons.Visibility = Visibility.Collapsed;
+        VisitorStandardButtons.Visibility = Visibility.Visible;
+        VisitorRadialButtons.Visibility = Visibility.Collapsed;
 
         PinButton.Visibility = VisitorPinButton.Visibility = SuperCompactPinButton.Visibility = Visibility.Visible;
         var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
@@ -527,6 +540,14 @@ public sealed partial class GroupCard : UserControl
         if (_group == null) return;
         SettingsFlyout.Hide();
         RadialMenuManager.Show(_group);
+    }
+
+    private void RadialFlagToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUI) return;
+        RadialMenuWindow.UseZebraStyle = RadialZebraToggle.IsOn;
+        RadialMenuWindow.ShowCenterCircle = RadialCenterCircleToggle.IsOn;
+        RadialMenuWindow.ShowAppIconBorder = RadialIconBorderToggle.IsOn;
     }
 
     private static GroupCard? _activeRenamingCard;

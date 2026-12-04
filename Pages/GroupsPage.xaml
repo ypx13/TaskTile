@@ -202,7 +202,7 @@
                                             </Grid.ColumnDefinitions>
                                             <FontIcon Glyph="&#xEE94;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="24" VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                                <TextBlock Text="Radial Menu (Pie)" FontWeight="SemiBold" FontSize="14"/>
+                                                <TextBlock Text="Radial Menu" FontWeight="SemiBold" FontSize="14"/>
                                                 <TextBlock Text="Quick launcher around your cursor" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                             </StackPanel>
                                         </Grid>
@@ -398,7 +398,7 @@
                                             HorizontalAlignment="Stretch" Margin="0,2,0,0"
                                             ValueChanged="FullTitleAlignmentSlider_ValueChanged"/>
 
-                                    <!-- Slide-in preview container: Height animates 0 → 48 (compact preview with bottom fade) -->
+                                    <!-- Slide-in preview container: Height animates 0 -> 48 (compact preview with bottom fade) -->
                                     <Grid x:Name="FullTitlePreviewContainer" Height="0" Margin="0,4,0,0" Visibility="Collapsed">
                                         <Grid x:Name="FullTitlePreviewHost" HorizontalAlignment="Center" Width="200" Height="46" Margin="0,4,0,0"
                                               Opacity="0" VerticalAlignment="Top">
@@ -430,15 +430,15 @@
 
                     <!-- Right Column: Materials, Behavior & Radial -->
                     <StackPanel Grid.Column="1" Spacing="16">
-                        <!-- Radial Menu (Pie Menu) Settings Card -->
+                        <!-- Radial Menu Settings Card -->
                         <Border x:Name="FullRadialSettingsCard" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                 BorderThickness="1" CornerRadius="{ThemeResource OverlayCornerRadius}" Padding="16" Visibility="Collapsed">
                             <StackPanel Spacing="14">
-                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xEB54;" FontSize="20" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xEE94;" FontSize="20" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center"/>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Radial Menu (Pie Menu)" FontWeight="SemiBold" FontSize="14"/>
+                                        <TextBlock Text="Radial Menu" FontWeight="SemiBold" FontSize="14"/>
                                         <TextBlock Text="Wraps apps in a circular wheel around your cursor" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                     </StackPanel>
                                 </StackPanel>
@@ -449,10 +449,22 @@
 
                                 <TextBlock Text="Supported modifiers: Ctrl, Shift, Alt, Win + any letter or function key (e.g. Ctrl+Shift+A, Alt+Space, Ctrl+Alt+1)." FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="WrapWholeWords"/>
 
+                                <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Margin="0,2"/>
+
+                                <ToggleSwitch x:Name="FullRadialNoShadowsToggle" Header="Remove shadows" Toggled="FullRadialFlagToggled"/>
+
+                                <StackPanel Spacing="8">
+                                    <ToggleSwitch x:Name="FullRadialNoAllAnimToggle" Header="Remove all animations" Toggled="FullRadialFlagToggled"/>
+                                    <StackPanel Spacing="8" Margin="20,0,0,0">
+                                        <ToggleSwitch x:Name="FullRadialNoEntranceAnimToggle" Header="Remove entrance animation" Toggled="FullRadialFlagToggled"/>
+                                        <ToggleSwitch x:Name="FullRadialNoHoverAnimToggle" Header="Remove hover animation" Toggled="FullRadialFlagToggled"/>
+                                    </StackPanel>
+                                </StackPanel>
+
                                 <Button x:Name="FullTestRadialBtn" HorizontalAlignment="Stretch" Click="FullTestRadialBtn_Click" Padding="12,8">
                                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                                        <FontIcon Glyph="&#xEB54;" FontSize="13"/>
-                                        <TextBlock Text="Test Radial Menu at Cursor" FontSize="13" FontWeight="SemiBold"/>
+                                        <FontIcon Glyph="&#xEE94;" FontSize="13"/>
+                                        <TextBlock Text="Test Radial Menu" FontSize="13" FontWeight="SemiBold"/>
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
@@ -481,6 +493,11 @@
                                     <x:String>UWP Background</x:String>
                                     <x:String>One-Tone</x:String>
                                 </ComboBox>
+                                <ComboBox x:Name="FullRadialIconStyleCombo" Header="App icons style" SelectionChanged="FullSettingChanged" HorizontalAlignment="Stretch" Visibility="Collapsed">
+    <x:String>Transparent (Default)</x:String>
+    <x:String>Monochrome</x:String>
+    <x:String>One-Tone</x:String>
+</ComboBox>
                                 <ComboBox x:Name="FullRunningIndicatorStyleCombo" Header="Running app indicator" SelectionChanged="FullSettingChanged" HorizontalAlignment="Stretch">
                                     <x:String>Global Default</x:String>
                                     <x:String>Taskbar Bar</x:String>
@@ -549,6 +566,9 @@
                                 <ToggleSwitch x:Name="FullDisableAutoHideToggle" Header="Disable auto-hide on focus lost" Toggled="FullSettingChanged"/>
                                 <ToggleSwitch x:Name="FullKeepOpenToggle" Header="Keep open indefinitely" Toggled="FullSettingChanged"/>
                                 <ToggleSwitch x:Name="FullDesktopModeToggle" Header="Adaptive desktop mode" Toggled="FullSettingChanged"/>
+                                <ToggleSwitch x:Name="FullRadialZebraToggle" Header="Zebra slices" Toggled="FullRadialFlagToggled"/>
+<ToggleSwitch x:Name="FullRadialCenterCircleToggle" Header="Center circle" Toggled="FullRadialFlagToggled"/>
+<ToggleSwitch x:Name="FullRadialIconBorderToggle" Header="App icon border" Toggled="FullRadialFlagToggled"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>

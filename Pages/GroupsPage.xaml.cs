@@ -222,6 +222,7 @@ public sealed partial class GroupsPage : Page
         FullPopupBackdropCombo.SelectedIndex = group.BackdropStyle;
         FullAlignmentCombo.SelectedIndex = group.CompactAlignment;
         FullAppIconStyleCombo.SelectedIndex = group.AppIconStyle;
+        FullRadialIconStyleCombo.SelectedIndex = group.AppIconStyle == 1 ? 1 : (group.AppIconStyle >= 2 ? 2 : 0);
         FullRunningIndicatorStyleCombo.SelectedIndex = group.RunningIndicatorStyle == 0 ? 1 : (group.RunningIndicatorStyle == 1 ? 2 : 0);
         FullThemeOverrideCombo.SelectedIndex = group.ThemeOverride;
         int titleAlign = group.TitleAlignment < 0 ? SettingsService.Current.TitleAlignment : group.TitleAlignment;
@@ -256,6 +257,15 @@ public sealed partial class GroupsPage : Page
         FullBorderColorButton.Visibility = group.OverrideBorderColor ? Visibility.Visible : Visibility.Collapsed;
 
         FullRadialShortcutBox.Text = group.Shortcut ?? "Ctrl+Shift+A";
+        FullRadialZebraToggle.IsOn = TaskTile.Popups.RadialMenuWindow.UseZebraStyle;
+        FullRadialCenterCircleToggle.IsOn = TaskTile.Popups.RadialMenuWindow.ShowCenterCircle;
+        FullRadialIconBorderToggle.IsOn = TaskTile.Popups.RadialMenuWindow.ShowAppIconBorder;
+        FullRadialNoShadowsToggle.IsOn = !TaskTile.Popups.RadialMenuWindow.ShowShadows;
+        FullRadialNoAllAnimToggle.IsOn = TaskTile.Popups.RadialMenuWindow.DisableAllAnimations;
+        FullRadialNoEntranceAnimToggle.IsOn = TaskTile.Popups.RadialMenuWindow.DisableEntranceAnimation;
+        FullRadialNoHoverAnimToggle.IsOn = TaskTile.Popups.RadialMenuWindow.DisableHoverAnimation;
+        FullRadialNoEntranceAnimToggle.IsEnabled = !TaskTile.Popups.RadialMenuWindow.DisableAllAnimations;
+        FullRadialNoHoverAnimToggle.IsEnabled = !TaskTile.Popups.RadialMenuWindow.DisableAllAnimations;
 
         FullTileSpacingSlider.Value = group.TileSpacing > 0 ? group.TileSpacing : 8;
         FullTaskbarGapSlider.Value = group.TaskbarOffset;
@@ -273,6 +283,14 @@ public sealed partial class GroupsPage : Page
         FullLayoutCard.Visibility = isRadial ? Visibility.Collapsed : Visibility.Visible;
         FullTitleLabelsCard.Visibility = isRadial ? Visibility.Collapsed : Visibility.Visible;
         FullBehaviorCard.Visibility = isRadial ? Visibility.Collapsed : Visibility.Visible;
+        FullFolderIconCard.Visibility = isRadial ? Visibility.Collapsed : Visibility.Visible;
+
+        FullStylingCard.Visibility = Visibility.Visible;
+        FullPopupBackdropCombo.Visibility = isRadial ? Visibility.Collapsed : Visibility.Visible;
+        FullAppIconStyleCombo.Visibility = isRadial ? Visibility.Collapsed : Visibility.Visible;
+        FullRadialIconStyleCombo.Visibility = isRadial ? Visibility.Visible : Visibility.Collapsed;
+        FullOverrideBorderColorToggle.Visibility = isRadial ? Visibility.Collapsed : Visibility.Visible;
+        FullBorderColorButton.Visibility = (!isRadial && FullOverrideBorderColorToggle.IsOn) ? Visibility.Visible : Visibility.Collapsed;
 
         if (isRadial) return;
 
@@ -308,7 +326,9 @@ public sealed partial class GroupsPage : Page
         _currentSettingsGroup.IsDesktopMode = FullDesktopModeToggle.IsOn;
         _currentSettingsGroup.BackdropStyle = FullPopupBackdropCombo.SelectedIndex;
         _currentSettingsGroup.CompactAlignment = FullAlignmentCombo.SelectedIndex;
-        _currentSettingsGroup.AppIconStyle = FullAppIconStyleCombo.SelectedIndex;
+        _currentSettingsGroup.AppIconStyle = (_currentSettingsGroup.GroupType == GroupType.Radial)
+            ? FullRadialIconStyleCombo.SelectedIndex
+            : FullAppIconStyleCombo.SelectedIndex;
         _currentSettingsGroup.RunningIndicatorStyle = FullRunningIndicatorStyleCombo.SelectedIndex == 1 ? 0 : (FullRunningIndicatorStyleCombo.SelectedIndex == 2 ? 1 : -1);
         _currentSettingsGroup.ThemeOverride = FullThemeOverrideCombo.SelectedIndex;
         _currentSettingsGroup.TitleAlignment = (int)FullTitleAlignmentSlider.Value;
@@ -617,6 +637,28 @@ public sealed partial class GroupsPage : Page
     {
         if (_currentSettingsGroup == null) return;
         RadialMenuManager.Show(_currentSettingsGroup);
+    }
+
+    private void FullRadialFlagToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingFullUI) return;
+        TaskTile.Popups.RadialMenuWindow.UseZebraStyle = FullRadialZebraToggle.IsOn;
+        TaskTile.Popups.RadialMenuWindow.ShowCenterCircle = FullRadialCenterCircleToggle.IsOn;
+        TaskTile.Popups.RadialMenuWindow.ShowAppIconBorder = FullRadialIconBorderToggle.IsOn;
+        TaskTile.Popups.RadialMenuWindow.ShowShadows = !FullRadialNoShadowsToggle.IsOn;
+        bool noAll = FullRadialNoAllAnimToggle.IsOn;
+        TaskTile.Popups.RadialMenuWindow.DisableAllAnimations = noAll;
+        FullRadialNoEntranceAnimToggle.IsEnabled = !noAll;
+        FullRadialNoHoverAnimToggle.IsEnabled = !noAll;
+        if (noAll)
+        {
+            _isUpdatingFullUI = true;
+            FullRadialNoEntranceAnimToggle.IsOn = true;
+            FullRadialNoHoverAnimToggle.IsOn = true;
+            _isUpdatingFullUI = false;
+        }
+        TaskTile.Popups.RadialMenuWindow.DisableEntranceAnimation = FullRadialNoEntranceAnimToggle.IsOn;
+        TaskTile.Popups.RadialMenuWindow.DisableHoverAnimation = FullRadialNoHoverAnimToggle.IsOn;
     }
 
     private async void FullCustomIconButton_Click(object sender, RoutedEventArgs e)
